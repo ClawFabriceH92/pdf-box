@@ -16,7 +16,10 @@ import com.fabrice.pdfbox.core.util.sanitizeFileName
 import com.fabrice.pdfbox.core.util.sha256
 import com.fabrice.pdfbox.core.util.sizeOf
 import com.fabrice.pdfbox.core.xml.ZipImport
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -285,16 +288,44 @@ object Importer {
         Probe(0, false)
     }
 
+    /** Résultat d'une indexation, pour que l'UI ne promette pas un succès faux. */
+    enum class IndexOutcome { INDEXED, EMPTY, NO_PAGES, TOO_LONG, FAILED }
+
+    private val indexScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     /**
      * Indexation plein texte (B2). Bornée : au-delà de 400 pages, l'extraction
      * bloquerait l'import plusieurs dizaines de secondes pour un gain marginal.
+     *
+     * Le résultat est renvoyé au lieu d'être avalé : « Réindexer » doit pouvoir
+     * dire « aucune couche texte » plutôt que d'annoncer un succès inexistant.
      */
-    suspend fun indexInBackground(doc: Doc, file: File, maxPages: Int = 400) {
-        if (doc.pageCount <= 0 || doc.pageCount > maxPages) return
-        runCatching {
+    suspend fun index(doc: Doc, file: File, maxPages: Int = 400): IndexOutcome {
+        if (doc.pageCount <= 0) return IndexOutcome.NO_PAGES
+        if (doc.pageCount > maxPages) return IndexOutcome.TOO_LONG
+        return try {
             val pages = PdfText.extractAll(file)
-            if (pages.any { it.isNotBlank() }) Library.indexDocument(doc.id, pages)
+            val byPage = pages.mapIndexedNotNull { page, content ->
+                if (content.isBlank()) null else page to content
+            }.toMap()
+            if (byPage.isEmpty()) {
+                IndexOutcome.EMPTY
+            } else {
+                Library.indexDocument(doc.id, byPage)
+                IndexOutcome.INDEXED
+            }
+        } catch (_: Exception) {
+            IndexOutcome.FAILED
         }
+    }
+
+    /**
+     * Lance l'indexation sans l'attendre : le nom le promettait, mais la
+     * fonction était `suspend` et attendue par l'import, qui rendait donc la
+     * main après l'extraction complète du document.
+     */
+    fun indexInBackground(doc: Doc, file: File, maxPages: Int = 400) {
+        indexScope.launch { index(doc, file, maxPages) }
     }
 
     // ------------------------------------------------------------------ formats

@@ -192,9 +192,19 @@ class AppViewModel : ViewModel() {
     fun reindex(context: Context, doc: Doc) {
         viewModelScope.launch {
             val file = withContext(Dispatchers.IO) { PdfSource.localFile(context, doc) }
-            Importer.indexInBackground(doc, file)
+            val outcome = Importer.index(doc, file)
             Library.refresh()
-            say("Texte réindexé pour la recherche.")
+            say(
+                when (outcome) {
+                    Importer.IndexOutcome.INDEXED -> "Texte réindexé pour la recherche."
+                    Importer.IndexOutcome.EMPTY ->
+                        "Ce document n'a pas de couche texte : rien à indexer. Passez par l'OCR."
+                    Importer.IndexOutcome.NO_PAGES -> "Ce fichier ne contient aucune page lisible."
+                    Importer.IndexOutcome.TOO_LONG ->
+                        "Document trop long pour l'indexation (plus de 400 pages)."
+                    Importer.IndexOutcome.FAILED -> "L'indexation a échoué : document illisible."
+                }
+            )
         }
     }
 
