@@ -207,7 +207,7 @@ fun extractText(app: AppViewModel, context: android.content.Context, doc: Doc) {
                 sanitizeFileName("${doc.title}.txt")
             )
             target.writeText(text)
-            Library.indexDocument(doc.id, pages)
+            Library.indexDocument(doc.id, pages.mapIndexed { index, content -> index to content }.toMap())
             Library.addTextEntry(
                 TextEntry(
                     docId = doc.id,

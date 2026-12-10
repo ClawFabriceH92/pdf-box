@@ -291,7 +291,10 @@ fun ReaderScreen(
 
     signatureTarget?.let { (page, position) ->
         val target = remember(page, position) {
-            File(Storage.workDir(context), "signature-${System.nanoTime()}.png")
+            // Le PNG de la signature est référencé par l'annotation : il doit
+            // vivre hors du cache, sinon la purge à 24 h le fait disparaître et
+            // l'export suivant produit un PDF sans signature.
+            File(Storage.signaturesDir(context), "signature-${System.nanoTime()}.png")
         }
         SignatureDialog(
             targetFile = target,

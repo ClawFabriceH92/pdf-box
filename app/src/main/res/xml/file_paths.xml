@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Racines réellement partagées via le FileProvider.
+
+  On ne déclare ni la racine du cache ni `external-files-path` : `cache/work`
+  contient les copies déchiffrées des documents protégés, et une URI qui fuit
+  donne accès à tout le sous-arbre déclaré. `cache/camera` est le seul dossier
+  du cache exposé, parce que l'appareil photo y écrit la photo qu'il vient de
+  prendre.
+-->
 <paths>
     <files-path name="exports" path="exports/" />
     <files-path name="library" path="library/" />
     <files-path name="updates" path="updates/" />
-    <cache-path name="cache" path="." />
-    <external-files-path name="ext" path="." />
+    <cache-path name="camera" path="camera/" />
 </paths>

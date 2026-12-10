@@ -61,6 +61,38 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun `manifeste - empreinte SHA-256 lue`() {
+        val body = """
+            {"version":"1.2.0","apk":"https://exemple/pdf-box-v1.2.0.apk",
+             "sha256":"a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2"}
+        """.trimIndent()
+        val info = (UpdateChecker.parseManifest(body, "1.1.0") as UpdateChecker.CheckResult.Available).info
+        assertEquals(
+            "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
+            info.sha256
+        )
+    }
+
+    @Test
+    fun `manifeste sans empreinte reste installable`() {
+        val body = """{"version":"1.2.0","apk":"https://exemple/pdf-box-v1.2.0.apk"}"""
+        val info = (UpdateChecker.parseManifest(body, "1.1.0") as UpdateChecker.CheckResult.Available).info
+        assertNull(info.sha256)
+    }
+
+    @Test
+    fun `API - digest SHA-256 de l asset lu sans prefixe`() {
+        val body = """
+            [{"tag_name":"v1.3.0","name":"v1.3.0","draft":false,
+              "assets":[{"name":"pdf-box-v1.3.0.apk",
+                         "browser_download_url":"https://exemple/app.apk",
+                         "digest":"sha256:aabbcc"}]}]
+        """.trimIndent()
+        val info = (UpdateChecker.parseApi(body, "1.2.0") as UpdateChecker.CheckResult.Available).info
+        assertEquals("aabbcc", info.sha256)
+    }
+
+    @Test
     fun `API - brouillon ignore`() {
         val body = """
             [{"tag_name":"v9.9.9","name":"v9.9.9","draft":true,

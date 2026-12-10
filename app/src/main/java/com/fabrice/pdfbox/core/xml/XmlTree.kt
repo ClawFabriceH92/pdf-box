@@ -108,12 +108,10 @@ object XmlTree {
         var event = parser.eventType
         val stack = ArrayDeque<Builder>()
         var root: XmlNode? = null
-        val textBuffer = StringBuilder()
 
         while (event != XmlPullParser.END_DOCUMENT) {
             when (event) {
                 XmlPullParser.START_TAG -> {
-                    textBuffer.setLength(0)
                     val attributes = (0 until parser.attributeCount).map { i ->
                         val prefix = parser.getAttributePrefix(i)
                         val name = if (prefix.isNullOrEmpty()) parser.getAttributeName(i)
@@ -131,7 +129,11 @@ object XmlTree {
                     )
                 }
 
-                XmlPullParser.TEXT -> if (!parser.isWhitespace) textBuffer.append(parser.text)
+                // Chaque élément garde son propre tampon : un tampon unique
+                // faisait écraser le texte du parent par celui du dernier
+                // enfant, et disparaître le texte précédant un sous-élément.
+                XmlPullParser.TEXT, XmlPullParser.CDSECT ->
+                    if (!parser.isWhitespace) stack.lastOrNull()?.text?.append(parser.text)
 
                 XmlPullParser.END_TAG -> {
                     val builder = stack.removeLastOrNull() ?: break
@@ -139,12 +141,11 @@ object XmlTree {
                         name = builder.name,
                         prefix = builder.prefix,
                         attributes = builder.attributes,
-                        text = textBuffer.toString().trim().takeIf { it.isNotEmpty() },
+                        text = builder.text.toString().trim().takeIf { it.isNotEmpty() },
                         children = builder.children,
                         depth = builder.depth,
                         line = builder.line
                     )
-                    textBuffer.setLength(0)
                     val parent = stack.lastOrNull()
                     if (parent == null) root = node else parent.children.add(node)
                 }
@@ -162,6 +163,7 @@ object XmlTree {
         val line: Int
     ) {
         val children = mutableListOf<XmlNode>()
+        val text = StringBuilder()
     }
 
     /**

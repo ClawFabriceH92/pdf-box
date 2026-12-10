@@ -24,7 +24,10 @@ object PdfSource {
             if (f.exists()) return f
         }
         val size = context.contentResolver.sizeOf(uri)
-        val key = "%08x".format(uri.toString().hashCode()) + "-" + size
+        // Un `hashCode` 32 bits peut entrer en collision : deux URI différentes
+        // partageraient alors le même `src-*.pdf` et l'une afficherait le
+        // document de l'autre. L'empreinte SHA-256 rend la collision inatteignable.
+        val key = uriKey(uri) + "-" + size
         val cached = File(Storage.workDir(context), "src-$key.pdf")
         if (cached.exists() && cached.length() > 0L && (size <= 0L || cached.length() == size)) {
             return cached
@@ -37,6 +40,13 @@ object PdfSource {
     }
 
     fun localFile(context: Context, doc: Doc): File = localFile(context, doc.parsedUri)
+
+    private fun uriKey(uri: Uri): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        return digest.digest(uri.toString().toByteArray())
+            .take(12)
+            .joinToString("") { "%02x".format(it) }
+    }
 
     /** Copie de travail modifiable : les outils n'écrivent jamais sur la source. */
     fun scratchCopy(context: Context, source: File, suffix: String): File {

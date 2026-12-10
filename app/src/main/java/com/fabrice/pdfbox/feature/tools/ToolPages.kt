@@ -55,6 +55,7 @@ import com.fabrice.pdfbox.core.pdf.PageOps
 import com.fabrice.pdfbox.core.pdf.Redaction
 import com.fabrice.pdfbox.core.pdf.Watermark
 import com.fabrice.pdfbox.core.pdf.WatermarkSpec
+import com.fabrice.pdfbox.core.util.Storage
 import com.fabrice.pdfbox.core.util.formatSize
 import com.fabrice.pdfbox.feature.common.AppViewModel
 import com.fabrice.pdfbox.feature.common.HighlightColors
@@ -203,7 +204,13 @@ enum class PageToolMode(val title: String, val verb: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PageToolDialog(app: AppViewModel, doc: Doc?, mode: PageToolMode, onClose: () -> Unit) {
+fun PageToolDialog(
+    app: AppViewModel,
+    doc: Doc?,
+    mode: PageToolMode,
+    onClose: () -> Unit,
+    password: String? = null
+) {
     val context = LocalContext.current
     if (doc == null) return
     var range by remember { mutableStateOf("") }
@@ -235,9 +242,9 @@ fun PageToolDialog(app: AppViewModel, doc: Doc?, mode: PageToolMode, onClose: ()
                     val source = sourceOf(context, doc)
                     val target = outputFile(context, doc, suffix)
                     when (mode) {
-                        PageToolMode.EXTRACT -> PageOps.extract(source, pages, target)
-                        PageToolMode.DELETE -> PageOps.deletePages(source, pages.toSet(), target)
-                        PageToolMode.ROTATE -> PageOps.rotate(source, pages.toSet(), degrees, target)
+                        PageToolMode.EXTRACT -> PageOps.extract(source, pages, target, password)
+                        PageToolMode.DELETE -> PageOps.deletePages(source, pages.toSet(), target, password)
+                        PageToolMode.ROTATE -> PageOps.rotate(source, pages.toSet(), degrees, target, password)
                     }
                 }
             )
@@ -268,7 +275,7 @@ fun PageToolDialog(app: AppViewModel, doc: Doc?, mode: PageToolMode, onClose: ()
 // --------------------------------------------------------------- A9 réordonner
 
 @Composable
-fun ReorderDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
+fun ReorderDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit, password: String? = null) {
     val context = LocalContext.current
     if (doc == null) return
     val order = remember(doc.id) { mutableStateListOf<Int>().apply { addAll(0 until doc.pageCount) } }
@@ -287,7 +294,7 @@ fun ReorderDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
                 adoptTitle = "${doc.title} (réordonné)",
                 tag = doc.tag,
                 work = {
-                    PageOps.reorder(sourceOf(context, doc), target, outputFile(context, doc, "réordonné"))
+                    PageOps.reorder(sourceOf(context, doc), target, outputFile(context, doc, "réordonné"), password)
                 }
             )
             onClose()
@@ -335,7 +342,7 @@ fun ReorderDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NumberPagesDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
+fun NumberPagesDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit, password: String? = null) {
     val context = LocalContext.current
     if (doc == null) return
     var position by remember { mutableStateOf(PageOps.NumberPosition.BOTTOM_CENTER) }
@@ -360,7 +367,8 @@ fun NumberPagesDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
                         position = position,
                         showTotal = showTotal,
                         startAt = start,
-                        skipFirst = skipFirst
+                        skipFirst = skipFirst,
+                        password = password
                     )
                 }
             )
@@ -404,7 +412,7 @@ internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> U
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WatermarkDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
+fun WatermarkDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit, password: String? = null) {
     val context = LocalContext.current
     if (doc == null) return
     var text by remember { mutableStateOf("CONFIDENTIEL") }
@@ -451,7 +459,8 @@ fun WatermarkDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
                             colorArgb = chosenColor.toArgb(),
                             tiled = tiled,
                             pages = pages.toSet()
-                        )
+                        ),
+                        password = password
                     )
                 }
             )
@@ -551,7 +560,9 @@ fun RedactDialog(app: AppViewModel, reader: ReaderViewModel, doc: Doc?, onClose:
                         source = sourceOf(context, doc),
                         target = outputFile(context, doc, "masqué"),
                         boxes = zones,
-                        mode = chosen
+                        mode = chosen,
+                        tempDir = Storage.workDir(context),
+                        password = reader.passwordFor(doc)
                     )
                 }
             )
@@ -611,7 +622,8 @@ fun AnnotatedExportDialog(app: AppViewModel, reader: ReaderViewModel, doc: Doc?,
                         source = sourceOf(context, doc),
                         target = outputFile(context, doc, "annoté"),
                         annotations = all,
-                        includeRedactions = withRedactions
+                        includeRedactions = withRedactions,
+                        password = reader.passwordFor(doc)
                     )
                 }
             )

@@ -30,6 +30,22 @@ object Storage {
     fun workDir(context: Context): File =
         File(context.cacheDir, "work").apply { mkdirs() }
 
+    /**
+     * Photos prises pour « Images → PDF ». Seul dossier du cache exposé au
+     * `FileProvider` (l'appareil photo écrit dans l'URI fournie) : il ne doit
+     * donc jamais contenir autre chose que ces photos.
+     */
+    fun cameraDir(context: Context): File =
+        File(context.cacheDir, "camera").apply { mkdirs() }
+
+    /**
+     * Signatures manuscrites. Elles doivent survivre au nettoyage du cache :
+     * une annotation ne référence qu'un chemin, et le PNG disparaîtrait au
+     * bout de 24 h, laissant un export sans signature.
+     */
+    fun signaturesDir(context: Context): File =
+        File(context.filesDir, "signatures").apply { mkdirs() }
+
     /** Fichier de sortie au nom unique : « rapport (2).pdf » plutôt qu'un écrasement. */
     fun uniqueFile(dir: File, name: String): File {
         dir.mkdirs()
@@ -48,7 +64,25 @@ object Storage {
     fun pruneWorkDir(context: Context) {
         val cutoff = System.currentTimeMillis() - 24 * 3600_000L
         workDir(context).listFiles()?.forEach { if (it.lastModified() < cutoff) it.deleteRecursively() }
+        cameraDir(context).listFiles()?.forEach { if (it.lastModified() < cutoff) it.deleteRecursively() }
     }
+
+    /**
+     * Supprime les copies déchiffrées laissées par une exécution interrompue
+     * (processus tué, mémoire épuisée, sauvegarde en échec). Ces fichiers ne
+     * doivent jamais survivre au démarrage suivant : ils contiennent le clair
+     * d'un document protégé.
+     */
+    fun purgeDecrypted(context: Context) {
+        val dirs = listOf(libraryDir(context), attachmentsDir(context), exportsDir(context), workDir(context))
+        dirs.forEach { dir ->
+            dir.listFiles()
+                ?.filter { it.isFile && it.name.startsWith(DECRYPTED_PREFIX) && it.name.endsWith(".pdf") }
+                ?.forEach { it.delete() }
+        }
+    }
+
+    const val DECRYPTED_PREFIX = "dec-"
 }
 
 /** Nom affichable d'un `content://`, avec repli sur le dernier segment du chemin. */
