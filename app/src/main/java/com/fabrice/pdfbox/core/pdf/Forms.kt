@@ -97,6 +97,11 @@ object Forms {
      * Écrit les valeurs saisies. `flatten` fixe définitivement le contenu : les
      * champs deviennent du dessin, plus personne ne peut les rééditer — c'est
      * ce qu'on veut avant d'envoyer un formulaire rempli.
+     *
+     * Une case à cocher n'a pas une valeur booléenne dans un PDF : elle porte
+     * la valeur d'export de son état coché (« Yes », « 1 »…). Comparer la saisie
+     * à `"true"` sans tenir compte de cette valeur décoche donc toute case que
+     * l'utilisateur n'a pas touchée — c'est le bug corrigé ici.
      */
     fun fill(
         source: File,
@@ -117,7 +122,10 @@ object Forms {
                 if (field.isReadOnly) return@forEach
                 runCatching {
                     when (field) {
-                        is PDCheckBox -> if (raw.toBooleanStrictOrNull() == true) field.check() else field.unCheck()
+                        is PDCheckBox -> {
+                            val onValue = runCatching { field.onValue }.getOrNull()
+                            if (isCheckedValue(raw, onValue)) field.check() else field.unCheck()
+                        }
                         is PDRadioButton -> field.setValue(if (raw.isBlank()) "Off" else raw)
                         is PDChoice -> field.setValue(raw)
                         is PDTextField -> field.setValue(PdfText.winAnsiSafe(raw))
@@ -131,4 +139,19 @@ object Forms {
         }
         return target
     }
+}
+
+/**
+ * Décide de l'état d'une case à cocher à partir de la valeur saisie.
+ *
+ * L'UI écrit `"true"`/`"false"` ; une valeur relue dans un PDF est la valeur
+ * d'export (`"Yes"`, `"1"`…). Sans cette seconde reconnaissance, toute case
+ * non touchée était décochée à l'enregistrement.
+ */
+internal fun isCheckedValue(raw: String, onValue: String?): Boolean = when {
+    raw.equals("true", ignoreCase = true) -> true
+    raw.equals("false", ignoreCase = true) -> false
+    raw.isBlank() || raw.equals("Off", ignoreCase = true) -> false
+    onValue != null -> raw == onValue
+    else -> false
 }
