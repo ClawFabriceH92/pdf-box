@@ -143,15 +143,19 @@ JDK 17, SDK Android 35. Rien d'autre à installer.
 
 ### Signature
 
-L'APK de release est signé avec `app/keystore/pdfbox-public.jks`, dont le mot de
-passe est écrit en clair dans `app/build.gradle.kts`. **Ce n'est pas un secret** :
-cette clé n'authentifie rien, n'importe qui peut signer un APK avec. Elle n'existe
-que pour donner une signature *stable* d'un build à l'autre, sans quoi chaque APK
-refuserait de s'installer par-dessus le précédent.
+La clé de signature n'est **pas** dans le dépôt. Elle est fournie à la CI par
+les secrets GitHub `PDFBOX_KEYSTORE_B64` (ou `PDFBOX_KEYSTORE`, un chemin vers
+le fichier), `PDFBOX_KEYSTORE_PASSWORD`, `PDFBOX_KEY_ALIAS` et
+`PDFBOX_KEY_PASSWORD`. Sans eux, `assembleRelease` produit un APK **non signé**
+et le workflow refuse de publier une release.
 
-Si les secrets GitHub `PDFBOX_KEYSTORE_B64`, `PDFBOX_KEYSTORE_PASSWORD`,
-`PDFBOX_KEY_ALIAS` et `PDFBOX_KEY_PASSWORD` sont définis, la CI utilise cette
-clé-là à la place et la clé publique n'est plus employée.
+L'ancienne clé `app/keystore/pdfbox-public.jks`, dont le mot de passe était
+écrit en clair dans le build, a été retirée : son certificat reste dans
+l'historique git, donc toute personne l'ayant récupérée peut signer un APK
+`com.fabrice.pdfbox` accepté comme mise à jour. Elle doit être considérée comme
+compromise et remplacée (changement d'`applicationId` ou migration assumée,
+Android refusant une mise à jour signée par un autre certificat que celui déjà
+installé).
 
 ## Licence
 

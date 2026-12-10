@@ -3,9 +3,10 @@
 # - push sur la branche par défaut                   → release flottante "latest"
 # - tag v*                                           → release versionnée
 #
-# Signature : clé de CI si les secrets PDFBOX_KEYSTORE_* existent, sinon la clé
-# publique versionnée. Dans les deux cas la signature est stable d'un build à
-# l'autre, condition pour que l'APK s'installe par-dessus le précédent.
+# Signature : la clé privée vient exclusivement des secrets CI
+# PDFBOX_KEYSTORE_*. Sans eux le build de release est non signé : les étapes de
+# publication refusent alors de s'exécuter (un APK non signé ne s'installe pas,
+# et une clé publique versionnée ne protégerait rien).
 name: Build APK
 
 on:
@@ -90,7 +91,11 @@ jobs:
         run: |
           VER=$(./gradlew -q --console=plain $GRADLE_VERSION_ARG printVersionName | tail -1)
           echo "APP_VERSION=$VER" >> "$GITHUB_ENV"
-          cp app/build/outputs/apk/release/app-release.apk "pdf-box-v${VER}.apk"
+          SRC=app/build/outputs/apk/release/app-release.apk
+          # Sans secrets de signature, AGP produit « app-release-unsigned.apk » :
+          # les pull requests restent constructibles, la publication non.
+          [ -f "$SRC" ] || SRC=app/build/outputs/apk/release/app-release-unsigned.apk
+          cp "$SRC" "pdf-box-v${VER}.apk"
           ls -l "pdf-box-v${VER}.apk"
 
       - name: Upload APK
@@ -106,12 +111,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           APK="pdf-box-v${APP_VERSION}.apk"
+          if [ ! -f app/build/outputs/apk/release/app-release.apk ]; then
+            echo "::error::APK non signé : les secrets PDFBOX_KEYSTORE_* sont absents." >&2
+            exit 1
+          fi
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
           # Manifeste lu par la mise à jour intégrée (UpdateChecker) avant l'API
           # GitHub : le téléchargement d'un asset n'a pas de quota horaire par IP.
           # Le titre porte la version, c'est le repli quand le manifeste manque.
-          printf '{"version":"%s","notes":"Build automatique - v%s","apk":"%s"}\n' \
+          # `sha256` est vérifié après téléchargement (intégrité de l'APK).
+          printf '{"version":"%s","notes":"Build automatique - v%s","apk":"%s","sha256":"%s"}\n' \
             "$APP_VERSION" "$APP_VERSION" \
             "https://github.com/${{ github.repository }}/releases/download/latest/${APK}" \
+            "$SHA" \
             > version.json
           # --cleanup-tag : sans ça le tag "latest" resterait figé sur un ancien commit.
           gh release delete latest --yes --cleanup-tag --repo "${{ github.repository }}" 2>/dev/null || true

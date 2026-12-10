@@ -34,17 +34,29 @@ fun versionCodeOf(name: String): Int {
 }
 
 /**
- * Signature. Deux cas :
- *  - secrets de CI présents  -> vraie clé privée, jamais dans le dépôt ;
- *  - sinon                   -> clé publique versionnée `keystore/pdfbox-public.jks`.
+ * Signature. La clé privée ne doit **jamais** être dans le dépôt : le fichier
+ * versionné `keystore/pdfbox-public.jks` permettait à n'importe qui de produire
+ * un APK `com.fabrice.pdfbox` portant la même signature, et Android accepte une
+ * mise à jour dès que paquet et certificat coïncident.
  *
- * La seconde n'est *pas* un secret : son mot de passe est dans ce fichier. Elle
- * n'existe que pour donner une signature **stable** d'un build à l'autre, sans
- * quoi chaque APK refuserait de s'installer par-dessus le précédent. Elle
- * n'authentifie rien : n'importe qui peut signer un APK avec.
+ * La CI fournit la clé par `PDFBOX_KEYSTORE_B64` (ou `PDFBOX_KEYSTORE`, un
+ * chemin) et les trois secrets associés. Sans eux, le build release est
+ * **non signé** : c'est volontaire, un APK signé avec une clé publique ne
+ * protège rien et donne une fausse impression de chaîne de livraison.
  */
 val ciKeystoreB64: String? = providers.environmentVariable("PDFBOX_KEYSTORE_B64")
     .orNull?.takeIf { it.isNotBlank() }
+val ciKeystorePath: String? = providers.environmentVariable("PDFBOX_KEYSTORE")
+    .orNull?.takeIf { it.isNotBlank() }
+val ciStorePassword: String? = providers.environmentVariable("PDFBOX_KEYSTORE_PASSWORD")
+    .orNull?.takeIf { it.isNotBlank() }
+val ciKeyAlias: String? = providers.environmentVariable("PDFBOX_KEY_ALIAS")
+    .orNull?.takeIf { it.isNotBlank() }
+val ciKeyPassword: String? = providers.environmentVariable("PDFBOX_KEY_PASSWORD")
+    .orNull?.takeIf { it.isNotBlank() }
+
+val hasReleaseSigning: Boolean = (ciKeystoreB64 != null || ciKeystorePath != null) &&
+    ciStorePassword != null && ciKeyAlias != null && ciKeyPassword != null
 
 android {
     namespace = "com.fabrice.pdfbox"
@@ -67,21 +79,23 @@ android {
     }
 
     signingConfigs {
-        create("stable") {
-            val tmp = System.getenv("RUNNER_TEMP") ?: System.getProperty("java.io.tmpdir") ?: "/tmp"
-            if (ciKeystoreB64 != null) {
-                val ks = File(tmp, "pdfbox-release.jks")
-                val bytes = Base64.getDecoder().decode(ciKeystoreB64)
-                if (!ks.exists() || ks.length() != bytes.size.toLong()) ks.writeBytes(bytes)
+        create("release") {
+            if (hasReleaseSigning) {
+                val tmp = System.getenv("RUNNER_TEMP") ?: System.getProperty("java.io.tmpdir") ?: "/tmp"
+                val ks = if (ciKeystoreB64 != null) {
+                    File(tmp, "pdfbox-release.jks").also { file ->
+                        val bytes = Base64.getDecoder().decode(ciKeystoreB64)
+                        if (!file.exists() || file.length() != bytes.size.toLong()) {
+                            file.writeBytes(bytes)
+                        }
+                    }
+                } else {
+                    File(ciKeystorePath!!)
+                }
                 storeFile = ks
-                storePassword = System.getenv("PDFBOX_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("PDFBOX_KEY_ALIAS")
-                keyPassword = System.getenv("PDFBOX_KEY_PASSWORD")
-            } else {
-                storeFile = file("keystore/pdfbox-public.jks")
-                storePassword = "pdfbox"
-                keyAlias = "pdfbox"
-                keyPassword = "pdfbox"
+                storePassword = ciStorePassword
+                keyAlias = ciKeyAlias
+                keyPassword = ciKeyPassword
             }
         }
     }
@@ -100,7 +114,8 @@ android {
             // ne vaut pas ce risque tant que la couverture de test est manuelle.
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("stable")
+            // Non signé si les secrets de CI sont absents (voir plus haut).
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else null
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

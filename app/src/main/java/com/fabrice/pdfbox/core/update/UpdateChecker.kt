@@ -36,6 +36,8 @@ object UpdateChecker {
         val version: String,
         val apkUrl: String,
         val notes: String = "",
+        /** SHA-256 hexadécimal publié dans `version.json`, s'il est connu. */
+        val sha256: String? = null,
     )
 
     /** Trois issues : disponible, à jour, ou « impossible de demander ». */
@@ -119,7 +121,14 @@ object UpdateChecker {
         val version = extractVersion(json.optString("version", "")) ?: return null
         val apkUrl = json.optString("apk", "").ifBlank { return null }
         return if (compareVersions(version, installed) > 0) {
-            CheckResult.Available(UpdateInfo(version, apkUrl, json.optString("notes", "")))
+            CheckResult.Available(
+                UpdateInfo(
+                    version,
+                    apkUrl,
+                    json.optString("notes", ""),
+                    json.optString("sha256", "").takeIf { it.isNotBlank() }
+                )
+            )
         } else {
             CheckResult.UpToDate
         }
@@ -135,9 +144,17 @@ object UpdateChecker {
                 ?: extractVersion(release.optString("name", ""))
                 ?: continue
             val assets = release.optJSONArray("assets") ?: JSONArray()
-            val apkUrl = pickApk(assets, version) ?: continue
+            val asset = apkAsset(assets, version) ?: continue
+            val apkUrl = asset.optString("browser_download_url")
+            if (apkUrl.isBlank()) continue
             if (compareVersions(version, installed) > 0) {
-                return CheckResult.Available(UpdateInfo(version, apkUrl, release.optString("body", "")))
+                // GitHub publie `digest` au format « sha256:<hex> » ; les anciennes
+                // réponses n'ont pas le champ, d'où la vérification conditionnelle.
+                val digest = asset.optString("digest", "")
+                    .removePrefix("sha256:").takeIf { it.isNotBlank() }
+                return CheckResult.Available(
+                    UpdateInfo(version, apkUrl, release.optString("body", ""), digest)
+                )
             }
         }
         return CheckResult.UpToDate
@@ -146,15 +163,18 @@ object UpdateChecker {
     fun extractVersion(text: String): String? =
         Regex("""\d+(?:\.\d+)+""").find(text)?.value
 
-    fun pickApk(assets: JSONArray, version: String): String? {
+    fun pickApk(assets: JSONArray, version: String): String? =
+        apkAsset(assets, version)?.optString("browser_download_url")?.ifBlank { null }
+
+    /** L'asset APK retenu : celui de la version, sinon le canonique, sinon le premier. */
+    fun apkAsset(assets: JSONArray, version: String): JSONObject? {
         val apks = (0 until assets.length())
             .map { assets.getJSONObject(it) }
             .filter { it.optString("name", "").endsWith(".apk", ignoreCase = true) }
         if (apks.isEmpty()) return null
         val byVersion = apks.firstOrNull { it.optString("name").contains(version) }
         val canonical = apks.firstOrNull { it.optString("name").startsWith("pdf-box") }
-        return (byVersion ?: canonical ?: apks.first()).optString("browser_download_url")
-            .ifBlank { null }
+        return byVersion ?: canonical ?: apks.first()
     }
 
     fun compareVersions(a: String, b: String): Int {
