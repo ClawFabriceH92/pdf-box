@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Sauvegarde : aucun envoi vers un serveur (cloud-backup exclut tout), mais le
+  transfert d'appareil à appareil emporte la bibliothèque et la base, pour ne
+  pas perdre les documents en changeant de téléphone. Ce choix est documenté
+  dans le README ; avant Android 12, backup_rules.xml exclut tout, faute
+  d'équivalent pour distinguer les deux canaux.
+-->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="." />

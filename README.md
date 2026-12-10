@@ -73,6 +73,17 @@ exclusivement par le *Storage Access Framework*, c'est-à-dire par une sélectio
 explicite de votre part. Pas de permission `CAMERA` : la photo passe par un
 intent système, donc par l'appareil photo du système.
 
+## Sauvegarde
+
+Aucune donnée ne part vers un serveur : la sauvegarde cloud d'Android
+(`cloud-backup`) exclut tous les fichiers, la base et les préférences.
+
+Le **transfert d'appareil à appareil** (Android 12 et suivants), lui, emporte la
+bibliothèque et la base, pour ne pas perdre les documents en changeant de
+téléphone. Ce canal est local et chiffré par Android. Sur Android 8 à 11,
+`backup_rules.xml` exclut tout, faute de pouvoir distinguer les deux canaux :
+un changement de téléphone n'y transfère pas la bibliothèque.
+
 ## Ce que l'application ne fait pas, et pourquoi
 
 - **Signature électronique qualifiée (eIDAS).** L'application pose une signature
