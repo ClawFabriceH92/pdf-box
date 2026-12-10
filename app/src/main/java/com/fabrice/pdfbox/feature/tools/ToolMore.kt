@@ -70,7 +70,7 @@ import kotlin.math.roundToInt
 // ------------------------------------------------------------- P4F compression
 
 @Composable
-fun CompressDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
+fun CompressDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit, password: String? = null) {
     val context = LocalContext.current
     if (doc == null) return
     var profile by remember { mutableStateOf(Compress.Profile.STANDARD) }
@@ -91,7 +91,9 @@ fun CompressDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
                         source = sourceOf(context, doc),
                         target = outputFile(context, doc, "compressé"),
                         profile = chosen,
-                        progress = progress
+                        progress = progress,
+                        tempDir = Storage.workDir(context),
+                        password = password
                     )
                     result.file
                 },
@@ -137,7 +139,7 @@ fun CompressDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
 // ---------------------------------------------------------- P5F mot de passe
 
 @Composable
-fun PasswordDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
+fun PasswordDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit, currentPassword: String? = null) {
     val context = LocalContext.current
     if (doc == null) return
     var password by remember { mutableStateOf("") }
@@ -172,7 +174,8 @@ fun PasswordDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
                         target = outputFile(context, doc, "protégé"),
                         userPassword = pass,
                         strength = chosen,
-                        permissions = permissions
+                        permissions = permissions,
+                        currentPassword = currentPassword
                     )
                 }
             )
@@ -257,7 +260,7 @@ fun UnlockDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
 // ------------------------------------------------------------------ P6F images
 
 @Composable
-fun ToImageDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
+fun ToImageDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit, password: String? = null) {
     val context = LocalContext.current
     if (doc == null) return
     var range by remember { mutableStateOf("1") }
@@ -283,6 +286,7 @@ fun ToImageDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
                         dpi = resolution,
                         format = chosen,
                         baseName = sanitizeFileName(doc.title),
+                        password = password,
                         progress = progress
                     )
                     Sharing.shareFiles(context, files, chosen.mime, "Partager les images")
@@ -355,7 +359,7 @@ fun FromImagesDialog(app: AppViewModel, onClose: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { picker.launch(arrayOf("image/*")) }) { Text("Choisir des images") }
             TextButton(onClick = {
-                val file = Storage.uniqueFile(Storage.workDir(context), "photo-${System.nanoTime()}.jpg")
+                val file = Storage.uniqueFile(Storage.cameraDir(context), "photo-${System.nanoTime()}.jpg")
                 val uri = Sharing.uriFor(context, file)
                 pendingPhoto = uri
                 camera.launch(uri)
@@ -382,7 +386,7 @@ fun FromImagesDialog(app: AppViewModel, onClose: () -> Unit) {
 }
 
 @Composable
-fun PrintDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
+fun PrintDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit, password: String? = null) {
     val context = LocalContext.current
     if (doc == null) return
     AlertDialog(
@@ -399,7 +403,13 @@ fun PrintDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
                 app.runAnalysis(
                     context = context,
                     label = "Préparation de l'impression",
-                    work = { sourceOf(context, doc) },
+                    work = {
+                        val source = sourceOf(context, doc)
+                        // Le service d'impression lit le fichier plus tard : la
+                        // copie claire reste dans le cache, purgée à 24 h.
+                        if (password.isNullOrEmpty()) source
+                        else Security.tempDecrypted(context, source, password)
+                    },
                     onResult = { file -> Printing.print(context, file, doc.title) }
                 )
                 onClose()
@@ -412,7 +422,13 @@ fun PrintDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
 // ------------------------------------------------------------------ T2 / T3 OCR
 
 @Composable
-fun OcrDialog(app: AppViewModel, doc: Doc?, searchable: Boolean, onClose: () -> Unit) {
+fun OcrDialog(
+    app: AppViewModel,
+    doc: Doc?,
+    searchable: Boolean,
+    onClose: () -> Unit,
+    password: String? = null
+) {
     val context = LocalContext.current
     if (doc == null) return
     var range by remember { mutableStateOf("") }
@@ -438,12 +454,21 @@ fun OcrDialog(app: AppViewModel, doc: Doc?, searchable: Boolean, onClose: () -> 
                     tag = doc.tag,
                     work = { progress ->
                         val source = sourceOf(context, doc)
-                        val ocr = Ocr.recognizeDocument(source, targets, resolution, progress)
-                        val out = SearchablePdf.apply(
-                            source, outputFile(context, doc, "recherchable"), ocr
-                        )
-                        Library.indexDocument(doc.id, ocr.map { it.text })
-                        out
+                        // PDFium (rendu de l'OCR) refuse un document protégé :
+                        // on déchiffre une copie de cache, supprimée ensuite.
+                        val clear = if (password.isNullOrEmpty()) source
+                        else Security.tempDecrypted(context, source, password)
+                        try {
+                            val ocr = Ocr.recognizeDocument(clear, targets, resolution, progress)
+                            val out = SearchablePdf.apply(
+                                source, outputFile(context, doc, "recherchable"), ocr,
+                                password = password
+                            )
+                            Library.indexDocument(doc.id, ocr.associate { it.page to it.text })
+                            out
+                        } finally {
+                            if (clear != source) clear.delete()
+                        }
                     }
                 )
             } else {
@@ -452,26 +477,32 @@ fun OcrDialog(app: AppViewModel, doc: Doc?, searchable: Boolean, onClose: () -> 
                     label = "OCR",
                     work = { progress ->
                         val source = sourceOf(context, doc)
-                        val ocr = Ocr.recognizeDocument(source, targets, resolution, progress)
-                        val text = ocr.joinToString("\n\n") { page ->
-                            if (page.text.isBlank()) "" else "— page ${page.page + 1} —\n${page.text}"
-                        }.trim()
-                        Library.indexDocument(doc.id, ocr.map { it.text })
-                        val file = Storage.uniqueFile(
-                            Storage.exportsDir(context),
-                            sanitizeFileName("${doc.title} (OCR).txt")
-                        )
-                        file.writeText(text)
-                        Library.addTextEntry(
-                            TextEntry(
-                                docId = doc.id,
-                                title = "${doc.title} (OCR)",
-                                excerpt = text.take(180).replace('\n', ' '),
-                                charCount = text.length,
-                                relPath = file.name
+                        val clear = if (password.isNullOrEmpty()) source
+                        else Security.tempDecrypted(context, source, password)
+                        try {
+                            val ocr = Ocr.recognizeDocument(clear, targets, resolution, progress)
+                            val text = ocr.joinToString("\n\n") { page ->
+                                if (page.text.isBlank()) "" else "— page ${page.page + 1} —\n${page.text}"
+                            }.trim()
+                            Library.indexDocument(doc.id, ocr.associate { it.page to it.text })
+                            val file = Storage.uniqueFile(
+                                Storage.exportsDir(context),
+                                sanitizeFileName("${doc.title} (OCR).txt")
                             )
-                        )
-                        text to file
+                            file.writeText(text)
+                            Library.addTextEntry(
+                                TextEntry(
+                                    docId = doc.id,
+                                    title = "${doc.title} (OCR)",
+                                    excerpt = text.take(180).replace('\n', ' '),
+                                    charCount = text.length,
+                                    relPath = file.name
+                                )
+                            )
+                            text to file
+                        } finally {
+                            if (clear != source) clear.delete()
+                        }
                     },
                     onResult = { (text, file) ->
                         if (text.isBlank()) {
@@ -503,7 +534,7 @@ fun OcrDialog(app: AppViewModel, doc: Doc?, searchable: Boolean, onClose: () -> 
 // -------------------------------------------------------------- T7 tableau CSV
 
 @Composable
-fun TableDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
+fun TableDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit, password: String? = null) {
     val context = LocalContext.current
     if (doc == null) return
     var range by remember { mutableStateOf("") }
@@ -524,7 +555,9 @@ fun TableDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
                 label = "Extraction des tableaux",
                 work = { progress ->
                     progress.onProgress(0, targets.size, "analyse")
-                    val tables = TableExtractor.extractFromFile(sourceOf(context, doc), targets)
+                    val tables = TableExtractor.extractFromFile(
+                        sourceOf(context, doc), targets, password = password
+                    )
                     progress.onProgress(targets.size, targets.size, "écriture")
                     val file = Storage.uniqueFile(
                         Storage.exportsDir(context),
@@ -566,7 +599,7 @@ fun TableDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
 // ------------------------------------------------------------- P2F formulaires
 
 @Composable
-fun FormsDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
+fun FormsDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit, password: String? = null) {
     val context = LocalContext.current
     if (doc == null) return
     var fields by remember(doc.id) { mutableStateOf<List<Forms.Field>?>(null) }
@@ -576,10 +609,19 @@ fun FormsDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
     LaunchedEffect(doc.id) {
         val loaded = runCatching {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                Forms.read(sourceOf(context, doc))
+                Forms.read(sourceOf(context, doc), password)
             }
         }.getOrDefault(emptyList())
-        loaded.forEach { values[it.name] = it.value }
+        loaded.forEach { field ->
+            // Une case à cocher est relue avec sa valeur d'export (« Yes ») :
+            // la conserver telle quelle ferait écrire « Yes » dans une map qui
+            // attend un booléen, et la case serait décochée à l'enregistrement.
+            values[field.name] = if (field.kind == Forms.FieldKind.CHECKBOX) {
+                checkedState(field.value).toString()
+            } else {
+                field.value
+            }
+        }
         fields = loaded
     }
 
@@ -607,7 +649,8 @@ fun FormsDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
                         sourceOf(context, doc),
                         outputFile(context, doc, "rempli"),
                         snapshot,
-                        doFlatten
+                        doFlatten,
+                        password
                     )
                 }
             )
@@ -618,7 +661,7 @@ fun FormsDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
         loaded?.forEach { field ->
             when (field.kind) {
                 Forms.FieldKind.CHECKBOX -> {
-                    val checked = values[field.name]?.let { it.isNotEmpty() && it != "Off" && it != "false" } ?: false
+                    val checked = checkedState(values[field.name])
                     Row(
                         Modifier.fillMaxWidth().clickable(enabled = !field.readOnly) {
                             values[field.name] = (!checked).toString()
@@ -673,7 +716,7 @@ fun FormsDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
 // -------------------------------------------------------- P3F facture (texte)
 
 @Composable
-fun InvoiceFieldsDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
+fun InvoiceFieldsDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit, password: String? = null) {
     val context = LocalContext.current
     if (doc == null) return
     var parsed by remember(doc.id) { mutableStateOf<InvoiceFields?>(null) }
@@ -682,7 +725,7 @@ fun InvoiceFieldsDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
     LaunchedEffect(doc.id) {
         val text = runCatching {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                PdfText.extractAll(sourceOf(context, doc)).joinToString("\n")
+                PdfText.extractAll(sourceOf(context, doc), password).joinToString("\n")
             }
         }.getOrDefault("")
         if (text.isBlank()) {
@@ -753,6 +796,9 @@ fun InvoiceFieldsDialog(app: AppViewModel, doc: Doc?, onClose: () -> Unit) {
         }
     )
 }
+
+private fun checkedState(value: String?): Boolean =
+    !value.isNullOrBlank() && value != "Off" && !value.equals("false", ignoreCase = true)
 
 private fun summaryOf(doc: Doc, fields: InvoiceFields): String = buildString {
     appendLine("Facture — ${doc.title}")
@@ -865,7 +911,8 @@ fun BatchDialog(app: AppViewModel, allDocs: List<Doc>, onClose: () -> Unit) {
                             current = Compress.compress(
                                 current,
                                 outputFile(context, item, "compressé"),
-                                Compress.Profile.STANDARD
+                                Compress.Profile.STANDARD,
+                                tempDir = Storage.workDir(context)
                             ).file
                         }
                         produced += item to current

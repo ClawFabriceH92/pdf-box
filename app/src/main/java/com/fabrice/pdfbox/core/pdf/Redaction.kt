@@ -49,13 +49,14 @@ object Redaction {
         boxes: List<Annot>,
         mode: Mode = Mode.FLATTEN,
         dpi: Int = 200,
-        password: String? = null
+        password: String? = null,
+        tempDir: File? = null
     ): File {
         require(boxes.isNotEmpty()) { "Aucune zone à masquer." }
         val byPage = boxes.groupBy { it.page }
         when (mode) {
             Mode.OVERLAY -> applyOverlay(source, target, byPage, password)
-            Mode.FLATTEN -> applyFlatten(source, target, byPage, dpi, password)
+            Mode.FLATTEN -> applyFlatten(source, target, byPage, dpi, password, tempDir)
         }
         return target
     }
@@ -91,43 +92,50 @@ object Redaction {
         target: File,
         byPage: Map<Int, List<Annot>>,
         dpi: Int,
-        password: String?
+        password: String?,
+        tempDir: File?
     ) {
         // Le rendu passe par le moteur système (PDFium) : plus fidèle et bien
         // plus rapide que le rasteriseur Java pour un document scanné.
-        val renderSource = if (password.isNullOrEmpty()) source else Security.decryptToTemp(source, password)
-        PdfPageRenderer.open(renderSource).use { renderer ->
-            PdfDoc.use(source, password) { doc ->
-                PdfDoc.decryptForWrite(doc)
-                byPage.forEach { (index, rects) ->
-                    if (index !in 0 until doc.numberOfPages) return@forEach
-                    val page = doc.getPage(index)
-                    val size = PdfGeometry.displaySize(page)
-                    val widthPx = ((size.widthPt / 72f) * dpi).roundToInt().coerceIn(200, 3000)
-                    val bitmap = renderer.render(index, widthPx)
-                    paintBlack(bitmap, rects)
+        val renderSource = if (password.isNullOrEmpty()) source
+        else Security.decryptToTemp(source, password, tempDir)
+        try {
+            PdfPageRenderer.open(renderSource).use { renderer ->
+                PdfDoc.use(source, password) { doc ->
+                    PdfDoc.decryptForWrite(doc)
+                    byPage.forEach { (index, rects) ->
+                        if (index !in 0 until doc.numberOfPages) return@forEach
+                        val page = doc.getPage(index)
+                        val size = PdfGeometry.displaySize(page)
+                        val widthPx = ((size.widthPt / 72f) * dpi).roundToInt().coerceIn(200, 3000)
+                        val bitmap = renderer.render(index, widthPx)
+                        paintBlack(bitmap, rects)
 
-                    // La page devient l'image : rotation neutralisée et boîtes
-                    // ramenées aux dimensions d'affichage, sinon le lecteur
-                    // appliquerait la rotation une seconde fois.
-                    page.rotation = 0
-                    page.mediaBox = PDRectangle(size.widthPt, size.heightPt)
-                    page.cropBox = PDRectangle(size.widthPt, size.heightPt)
-                    page.setAnnotations(emptyList())
-                    page.resources = PDResources()
+                        // La page devient l'image : rotation neutralisée et boîtes
+                        // ramenées aux dimensions d'affichage, sinon le lecteur
+                        // appliquerait la rotation une seconde fois.
+                        page.rotation = 0
+                        page.mediaBox = PDRectangle(size.widthPt, size.heightPt)
+                        page.cropBox = PDRectangle(size.widthPt, size.heightPt)
+                        page.setAnnotations(emptyList())
+                        page.resources = PDResources()
 
-                    val image = JPEGFactory.createFromImage(doc, bitmap, 0.86f)
-                    PDPageContentStream(
-                        doc, page, PDPageContentStream.AppendMode.OVERWRITE, true, true
-                    ).use { cs ->
-                        cs.drawImage(image, 0f, 0f, size.widthPt, size.heightPt)
+                        val image = JPEGFactory.createFromImage(doc, bitmap, 0.86f)
+                        PDPageContentStream(
+                            doc, page, PDPageContentStream.AppendMode.OVERWRITE, true, true
+                        ).use { cs ->
+                            cs.drawImage(image, 0f, 0f, size.widthPt, size.heightPt)
+                        }
+                        bitmap.recycle()
                     }
-                    bitmap.recycle()
+                    doc.save(target)
                 }
-                doc.save(target)
             }
+        } finally {
+            // Même si `save` échoue ou si le processus est interrompu juste
+            // après, le clair ne doit pas rester sur le disque.
+            if (renderSource != source) renderSource.delete()
         }
-        if (renderSource != source) renderSource.delete()
     }
 
     private fun paintBlack(bitmap: Bitmap, rects: List<Annot>) {

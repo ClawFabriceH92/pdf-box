@@ -50,7 +50,11 @@ object ZipImport {
                 if (!current.isDirectory) {
                     val name = current.name.substringAfterLast('/').substringAfterLast('\\')
                     val destination = File(targetDir, sanitizeEntryName(name))
-                    if (!destination.canonicalPath.startsWith(canonicalTarget)) {
+                    // Comparaison avec le séparateur final : un simple préfixe
+                    // accepterait `/…/zip-1` pour une cible `/…/zip-10`.
+                    val inside = destination.canonicalPath == canonicalTarget ||
+                        destination.canonicalPath.startsWith(canonicalTarget + File.separator)
+                    if (!inside) {
                         skipped += "${current.name} (chemin hors du dossier d'import)"
                     } else {
                         val written = runCatching { copyBounded(zip, destination, MAX_ENTRY_BYTES) }

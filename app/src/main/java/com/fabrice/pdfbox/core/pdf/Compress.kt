@@ -59,11 +59,12 @@ object Compress {
         target: File,
         profile: Profile = Profile.STANDARD,
         password: String? = null,
-        progress: ProgressSink = NoProgress
+        progress: ProgressSink = NoProgress,
+        tempDir: File? = null
     ): Result {
         val before = source.length()
         if (profile.rasterize) {
-            rasterize(source, target, profile, password, progress)
+            rasterize(source, target, profile, password, progress, tempDir)
         } else {
             recompressImages(source, target, profile, password, progress)
         }
@@ -116,9 +117,10 @@ object Compress {
         target: File,
         profile: Profile,
         password: String?,
-        progress: ProgressSink
+        progress: ProgressSink,
+        tempDir: File?
     ) {
-        val renderSource = if (password.isNullOrEmpty()) source else Security.decryptToTemp(source, password)
+        val renderSource = if (password.isNullOrEmpty()) source else Security.decryptToTemp(source, password, tempDir)
         try {
             PdfPageRenderer.open(renderSource).use { renderer ->
                 PDDocument().use { out ->

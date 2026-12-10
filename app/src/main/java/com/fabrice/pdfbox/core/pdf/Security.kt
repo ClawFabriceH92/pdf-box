@@ -77,14 +77,20 @@ object Security {
     /**
      * Copie déchiffrée temporaire : `PdfRenderer` (comme tout moteur de rendu
      * système) refuse un document protégé, il faut lui donner un fichier clair.
+     *
+     * Le fichier est **toujours** écrit dans [tempDir], un dossier de cache :
+     * l'écrire à côté de la source le déposait dans `filesDir/library`, où il
+     * survivait à un processus tué et restait exposé par le `FileProvider`.
      */
-    fun decryptToTemp(source: File, password: String): File {
-        val out = File(source.parentFile ?: source, "dec-${System.nanoTime()}.pdf")
+    fun decryptToTemp(source: File, password: String, tempDir: File? = null): File {
+        val dir = tempDir ?: File(System.getProperty("java.io.tmpdir") ?: ".", "pdfbox")
+        dir.mkdirs()
+        val out = File(dir, "${Storage.DECRYPTED_PREFIX}${System.nanoTime()}.pdf")
         return unlock(source, out, password)
     }
 
     fun tempDecrypted(context: android.content.Context, source: File, password: String): File {
-        val out = File(Storage.workDir(context), "dec-${System.nanoTime()}.pdf")
+        val out = File(Storage.workDir(context), "${Storage.DECRYPTED_PREFIX}${System.nanoTime()}.pdf")
         return unlock(source, out, password)
     }
 

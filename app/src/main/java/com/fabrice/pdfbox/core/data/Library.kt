@@ -26,6 +26,7 @@ object Library {
     fun init(context: Context) {
         appContext = context.applicationContext
         helper = LibraryDb(appContext)
+        Storage.purgeDecrypted(appContext)
         Storage.pruneWorkDir(appContext)
     }
 
@@ -154,6 +155,10 @@ object Library {
         attachmentsOf(doc.id).forEach { att ->
             File(Storage.attachmentsDir(appContext), att.relPath).delete()
         }
+        db.rawQuery(
+            "SELECT payload FROM annots WHERE doc_id = ? AND payload IS NOT NULL",
+            arrayOf(doc.id.toString())
+        ).use { c -> while (c.moveToNext()) c.getString(0)?.let { File(it).delete() } }
         db.delete("docs", "id = ?", arrayOf(doc.id.toString()))
         db.delete("doc_fts", "doc_id = ?", arrayOf(doc.id.toString()))
         var fileRemoved = false
@@ -257,26 +262,51 @@ object Library {
     }
 
     suspend fun deleteAnnotation(id: Long) = withContext(Dispatchers.IO) {
+        deleteSignatureFile(id)
         db.delete("annots", "id = ?", arrayOf(id.toString()))
         Unit
     }
 
     suspend fun deleteAnnotations(docId: Long) = withContext(Dispatchers.IO) {
+        db.rawQuery(
+            "SELECT payload FROM annots WHERE doc_id = ? AND payload IS NOT NULL",
+            arrayOf(docId.toString())
+        ).use { c -> while (c.moveToNext()) c.getString(0)?.let { File(it).delete() } }
         db.delete("annots", "doc_id = ?", arrayOf(docId.toString()))
         Unit
     }
 
+    /** Le PNG d'une signature n'appartient qu'à son annotation. */
+    private fun deleteSignatureFile(annotationId: Long) {
+        db.rawQuery(
+            "SELECT payload FROM annots WHERE id = ? AND payload IS NOT NULL",
+            arrayOf(annotationId.toString())
+        ).use { c -> if (c.moveToFirst()) c.getString(0)?.let { File(it).delete() } }
+    }
+
     // ------------------------------------------------------------ index plein texte
 
-    suspend fun indexDocument(docId: Long, pages: List<String>) = withContext(Dispatchers.IO) {
+    /**
+     * Met à jour l'index plein texte **page par page**.
+     *
+     * L'appelant fournit une correspondance numéro de page → texte. Les appels
+     * partiels (OCR d'une plage de pages) ne touchent donc que les pages
+     * traitées : avant, l'index était remplacé par une liste compactée, ce qui
+     * écrivait les pages 5-6 aux pages 0-1 et effaçait le reste du document.
+     */
+    suspend fun indexDocument(docId: Long, pages: Map<Int, String>) = withContext(Dispatchers.IO) {
         db.beginTransaction()
         try {
-            db.delete("doc_fts", "doc_id = ?", arrayOf(docId.toString()))
-            pages.forEachIndexed { index, content ->
+            pages.forEach { (page, content) ->
+                db.delete(
+                    "doc_fts",
+                    "doc_id = ? AND page = ?",
+                    arrayOf(docId.toString(), page.toString())
+                )
                 if (content.isNotBlank()) {
                     db.insert("doc_fts", null, values {
                         put("doc_id", docId)
-                        put("page", index)
+                        put("page", page)
                         put("content", content)
                     })
                 }
